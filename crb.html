@@ -31,11 +31,11 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:10px}label.c input
 <body>
 <div id="app"></div>
 <script>
-// ---- CONFIG: paste your Supabase URL + anon key to go live. Empty = demo mode (this browser only) ----
-const SB_URL = '', SB_KEY = '';
+const SB_URL = 'https://liceizrqrmnucqxyuuxl.supabase.co', SB_KEY = 'sb_publishable_wpss0S1toyNGhMSeRwBDbg_8mxyE3nM';
 const DAYS = 30, MGR = ['Branch Manager','Provincial Manager','CEO','Admin','Director'];
 const ROLES = ['Loan Consultant'].concat(MGR);
-const sb = (SB_URL && SB_KEY && window.supabase) ? supabase.createClient(SB_URL, SB_KEY) : null;
+const sb = window.supabase ? supabase.createClient(SB_URL, SB_KEY) : null;
+const NOLIB = 'Could not load the database library. Check your internet connection and reload.';
 let rows = [], filter = 'all', q = '', me = JSON.parse(localStorage.getItem('crb_me') || 'null');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = s => document.querySelector(s);
@@ -44,17 +44,20 @@ function toast(m){const t=document.createElement('div');t.className='toast';t.te
 
 // ---- data layer ----
 async function load(){
-  if(sb){const r=await sb.from('crb_checks').select('*').order('checked_on',{ascending:false});
-    if(r.error) throw new Error('crb_checks read failed: '+r.error.message); rows=r.data||[];}
-  else rows=JSON.parse(localStorage.getItem('crb_rows')||'[]');
+  if(!sb) throw new Error(NOLIB);
+  const r=await sb.from('crb_checks').select('*').order('checked_on',{ascending:false});
+  if(r.error) throw new Error('crb_checks read failed: '+r.error.message);
+  rows=r.data||[];
 }
 async function add(row){
-  if(sb){const r=await sb.from('crb_checks').insert(row);if(r.error)throw new Error('crb_checks save failed: '+r.error.message);}
-  else{row.id=crypto.randomUUID();row.checked_on=new Date().toISOString();rows.unshift(row);localStorage.setItem('crb_rows',JSON.stringify(rows));}
+  if(!sb) throw new Error(NOLIB);
+  const r=await sb.from('crb_checks').insert(row);
+  if(r.error) throw new Error('crb_checks save failed: '+r.error.message);
 }
 async function approveRow(id,by,reason){
-  if(sb){const r=await sb.from('crb_checks').update({override_by:by,override_reason:reason}).eq('id',id);if(r.error)throw new Error('crb_checks approval failed: '+r.error.message);}
-  else{const x=rows.find(r=>r.id===id);x.override_by=by;x.override_reason=reason;localStorage.setItem('crb_rows',JSON.stringify(rows));}
+  if(!sb) throw new Error(NOLIB);
+  const r=await sb.from('crb_checks').update({override_by:by,override_reason:reason}).eq('id',id);
+  if(r.error) throw new Error('crb_checks approval failed: '+r.error.message);
 }
 
 // ---- computed status (never stored) ----
@@ -77,7 +80,7 @@ function render(){
   }
   const L=latest(),cnt=k=>L.filter(r=>status(r).k===k).length;
   const list=L.filter(r=>(filter==='all'||status(r).k===filter)&&(!q||(r.nrc+' '+(r.client_name||'')).toLowerCase().includes(q.toLowerCase())));
-  $('#app').innerHTML=`<header><b>CRB Checks${sb?'':' (demo)'}</b><span><button onclick="csv()">CSV</button><button onclick="logout()">${esc(me.name.split(' ')[0])}</button></span></header>
+  $('#app').innerHTML=`<header><b>CRB Checks</b><span><button onclick="csv()">CSV</button><button onclick="logout()">${esc(me.name.split(' ')[0])}</button></span></header>
   <div class="w"><div class="stats">
   <div class="st"><b class="ok">${cnt('clear')}</b><span>Clear</span></div>
   <div class="st"><b class="bad">${cnt('adverse')}</b><span>Adverse</span></div>
