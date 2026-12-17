@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palian CRB Checks</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#f6f7f8;--card:#fff;--tx:#111827;--mu:#6b7280;--bd:#e5e7eb;--pri:#0f766e;--ok:#15803d;--warn:#b45309;--bad:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#1a2129;--tx:#f3f4f6;--mu:#9ca3af;--bd:#2d3742;--pri:#14b8a6;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:90px}
+header{background:var(--pri);color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5}
+header b{font-size:17px}header button{background:#ffffff33;color:#fff;border:0;border-radius:8px;padding:6px 10px;margin-left:6px}
+.w{padding:12px;max-width:640px;margin:auto}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.st{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px;text-align:center}.st b{display:block;font-size:20px}.st span{font-size:11px;color:var(--mu)}
+input,select,textarea{width:100%;padding:11px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font-size:15px;margin-bottom:8px}
+.chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px}.chip{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:999px;padding:6px 12px;white-space:nowrap}.chip.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+.row{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.row small{color:var(--mu);display:block}
+.b{border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;border:1px solid currentColor;white-space:nowrap}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.mu{color:var(--mu)}
+.fab{position:fixed;right:16px;bottom:20px;background:var(--pri);color:#fff;border:0;border-radius:999px;padding:14px 20px;font-weight:700;font-size:16px;box-shadow:0 4px 12px #0004}
+.btn{width:100%;padding:12px;border:0;border-radius:8px;background:var(--pri);color:#fff;font-weight:700;font-size:16px}.btn.o{background:var(--warn)}
+.sheet{position:fixed;inset:0;background:#0007;z-index:10;display:flex;align-items:flex-end}.sheet>div{background:var(--bg);width:100%;max-height:92%;overflow:auto;border-radius:16px 16px 0 0;padding:16px;max-width:640px;margin:auto}
+.toast{position:fixed;left:12px;right:12px;top:64px;background:var(--bad);color:#fff;padding:12px;border-radius:8px;z-index:20}
+label.c{display:flex;gap:8px;align-items:center;margin-bottom:10px}label.c input{width:auto;margin:0}
+.h{border-top:1px solid var(--bd);padding:8px 0;font-size:13px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ---- CONFIG: paste your Supabase URL + anon key to go live. Empty = demo mode (this browser only) ----
+const SB_URL = '', SB_KEY = '';
+const DAYS = 30, MGR = ['Branch Manager','Provincial Manager','CEO','Admin','Director'];
+const ROLES = ['Loan Consultant'].concat(MGR);
+const sb = (SB_URL && SB_KEY && window.supabase) ? supabase.createClient(SB_URL, SB_KEY) : null;
+let rows = [], filter = 'all', q = '', me = JSON.parse(localStorage.getItem('crb_me') || 'null');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = s => document.querySelector(s);
+
+function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),5000)}
+
+// ---- data layer ----
+async function load(){
+  if(sb){const r=await sb.from('crb_checks').select('*').order('checked_on',{ascending:false});
+    if(r.error) throw new Error('crb_checks read failed: '+r.error.message); rows=r.data||[];}
+  else rows=JSON.parse(localStorage.getItem('crb_rows')||'[]');
+}
+async function add(row){
+  if(sb){const r=await sb.from('crb_checks').insert(row);if(r.error)throw new Error('crb_checks save failed: '+r.error.message);}
+  else{row.id=crypto.randomUUID();row.checked_on=new Date().toISOString();rows.unshift(row);localStorage.setItem('crb_rows',JSON.stringify(rows));}
+}
+async function approveRow(id,by,reason){
+  if(sb){const r=await sb.from('crb_checks').update({override_by:by,override_reason:reason}).eq('id',id);if(r.error)throw new Error('crb_checks approval failed: '+r.error.message);}
+  else{const x=rows.find(r=>r.id===id);x.override_by=by;x.override_reason=reason;localStorage.setItem('crb_rows',JSON.stringify(rows));}
+}
+
+// ---- computed status (never stored) ----
+function status(r){
+  if(r.result==='Pending')return{k:'pending',l:'Pending',c:'warn'};
+  const age=(Date.now()-new Date(r.checked_on))/864e5;
+  if(age>DAYS)return{k:'expired',l:'Expired',c:'bad'};
+  if(!r.consent_obtained)return{k:'adverse',l:'No consent',c:'bad'};
+  if(r.result==='Adverse')return r.override_by?{k:'clear',l:'Adverse - approved',c:'warn'}:{k:'adverse',l:'Adverse',c:'bad'};
+  return{k:'clear',l:r.result==='Not Found'?'No record':'Clear',c:'ok'};
+}
+const latest=()=>{const m=new Map();rows.forEach(r=>{if(!m.has(r.nrc))m.set(r.nrc,r)});return[...m.values()]};
+
+// ---- screens ----
+function render(){
+  if(!me){
+    $('#app').innerHTML=`<div class="w"><h2>Palian CRB Checks</h2><p class="mu">Who is using this device?</p>
+    <input id="n" placeholder="Your full name"><select id="r">${ROLES.map(x=>`<option>${x}</option>`).join('')}</select>
+    <button class="btn" onclick="login()">Continue</button></div>`;return;
+  }
+  const L=latest(),cnt=k=>L.filter(r=>status(r).k===k).length;
+  const list=L.filter(r=>(filter==='all'||status(r).k===filter)&&(!q||(r.nrc+' '+(r.client_name||'')).toLowerCase().includes(q.toLowerCase())));
+  $('#app').innerHTML=`<header><b>CRB Checks${sb?'':' (demo)'}</b><span><button onclick="csv()">CSV</button><button onclick="logout()">${esc(me.name.split(' ')[0])}</button></span></header>
+  <div class="w"><div class="stats">
+  <div class="st"><b class="ok">${cnt('clear')}</b><span>Clear</span></div>
+  <div class="st"><b class="bad">${cnt('adverse')}</b><span>Adverse</span></div>
+  <div class="st"><b class="bad">${cnt('expired')}</b><span>Expired</span></div>
+  <div class="st"><b class="warn">${cnt('pending')}</b><span>Pending</span></div></div>
+  <input id="q" placeholder="Search NRC or name" value="${esc(q)}" oninput="q=this.value;list()">
+  <div class="chips">${['all','clear','adverse','expired','pending'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';render()">${f[0].toUpperCase()+f.slice(1)}</button>`).join('')}</div>
+  <div id="list"></div></div><button class="fab" onclick="form()">+ New check</button>`;
+  list();
+}
+function list(){
+  const L=latest().filter(r=>(filter==='all'||status(r).k===filter)&&(!q||(r.nrc+' '+(r.client_name||'')).toLowerCase().includes(q.toLowerCase())));
+  $('#list').innerHTML=L.length?L.map(r=>{const s=status(r);return`<div class="row" onclick="detail('${esc(r.nrc)}')"><div><b>${esc(r.client_name||'Unnamed')}</b><small>${esc(r.nrc)} · ${new Date(r.checked_on).toLocaleDateString()}</small></div><span class="b ${s.c}">${s.l}</span></div>`}).join(''):'<p class="mu" style="text-align:center">No checks yet</p>';
+}
+function sheet(h){const d=document.createElement('div');d.className='sheet';d.onclick=e=>{if(e.target===d)d.remove()};d.innerHTML='<div>'+h+'</div>';document.body.appendChild(d)}
+const close=()=>document.querySelector('.sheet')?.remove();
+
+function form(nrc,name){
+  sheet(`<h3>New CRB check</h3>
+  <input id="fn" placeholder="Client full name" value="${esc(name||'')}">
+  <input id="fr" placeholder="NRC e.g. 123456/78/1" value="${esc(nrc||'')}">
+  <select id="fb"><option>TransUnion Zambia</option><option>Other bureau</option></select>
+  <select id="fs" onchange="document.getElementById('adv').style.display=this.value==='Adverse'?'block':'none'"><option>Clear</option><option>Adverse</option><option>Not Found</option><option>Pending</option></select>
+  <div id="adv" style="display:none"><input id="fo" type="number" placeholder="Outstanding balance (ZMW)"><input id="ff" placeholder="Institutions flagged"></div>
+  <input id="fx" placeholder="Report reference (optional)"><textarea id="ft" rows="2" placeholder="Notes"></textarea>
+  <label class="c"><input type="checkbox" id="fc"> Client consented to this CRB check</label>
+  <button class="btn" onclick="save()">Save</button>`);
+}
+async function save(){
+  const g=i=>document.getElementById(i),nrc=g('fr').value.trim(),name=g('fn').value.trim();
+  if(!name)return toast('Enter the client name.');
+  if(!/^\d{6}\/\d{2}\/\d$/.test(nrc))return toast('NRC must look like 123456/78/1.');
+  if(!g('fc').checked)return toast('Client consent is required before saving.');
+  try{
+    await add({client_id:nrc,nrc,client_name:name,bureau:g('fb').value,result:g('fs').value,outstanding_balance:Number(g('fo').value)||0,flagged_institutions:g('ff').value||null,report_ref:g('fx').value||null,consent_obtained:true,consent_date:new Date().toISOString().slice(0,10),checked_by:me.name,notes:g('ft').value||null});
+    await load();close();render();
+  }catch(e){toast(e.message)}
+}
+function detail(nrc){
+  const h=rows.filter(r=>r.nrc===nrc),r=h[0],s=status(r);
+  const canOk=s.k==='adverse'&&r.result==='Adverse'&&MGR.includes(me.role);
+  sheet(`<h3>${esc(r.client_name)}</h3><p class="mu">${esc(nrc)}</p><p><span class="b ${s.c}">${s.l}</span></p>
+  ${r.result==='Adverse'?`<p>Balance: ZMW ${Number(r.outstanding_balance||0).toLocaleString()}<br>Flagged: ${esc(r.flagged_institutions||'-')}</p>`:''}
+  ${canOk?`<input id="ar" placeholder="Reason for approving (required)"><button class="btn o" onclick="approve('${r.id}')">Approve despite adverse</button><br><br>`:''}
+  <button class="btn" onclick="close();form('${esc(nrc)}','${esc(r.client_name)}')">Re-check</button>
+  <h4>History</h4>${h.map(x=>`<div class="h">${new Date(x.checked_on).toLocaleDateString()} · ${x.result} · ${esc(x.checked_by)}${x.override_by?`<br><span class="warn">Approved by ${esc(x.override_by)}: ${esc(x.override_reason)}</span>`:''}</div>`).join('')}`);
+}
+async function approve(id){
+  const v=document.getElementById('ar').value.trim();
+  if(v.length<5)return toast('Enter a reason for approving.');
+  try{await approveRow(id,me.name,v);await load();close();render()}catch(e){toast(e.message)}
+}
+function csv(){
+  const c=['nrc','client_name','bureau','result','outstanding_balance','flagged_institutions','report_ref','checked_by','checked_on','override_by','override_reason'];
+  const t=[c.join(',')].concat(rows.map(r=>c.map(k=>'"'+String(r[k]==null?'':r[k]).replace(/"/g,'""')+'"').join(','))).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='crb_checks.csv';a.click();
+}
+function login(){const n=$('#n').value.trim();if(!n)return toast('Enter your name.');me={name:n,role:$('#r').value};localStorage.setItem('crb_me',JSON.stringify(me));start()}
+function logout(){if(confirm('Switch user?')){localStorage.removeItem('crb_me');me=null;render()}}
+async function start(){try{await load()}catch(e){toast(e.message)}render()}
+start();
+</script>
+</body>
+</html>
