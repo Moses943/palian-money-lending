@@ -61,7 +61,7 @@ async function approveRow(id,by,reason){
 }
 
 // ---- computed status (never stored) ----
-function status(r){
+function statusOf(r){
   if(r.result==='Pending')return{k:'pending',l:'Pending',c:'warn'};
   const age=(Date.now()-new Date(r.checked_on))/864e5;
   if(age>DAYS)return{k:'expired',l:'Expired',c:'bad'};
@@ -78,27 +78,26 @@ function render(){
     <input id="n" placeholder="Your full name"><select id="r">${ROLES.map(x=>`<option>${x}</option>`).join('')}</select>
     <button class="btn" onclick="login()">Continue</button></div>`;return;
   }
-  const L=latest(),cnt=k=>L.filter(r=>status(r).k===k).length;
-  const list=L.filter(r=>(filter==='all'||status(r).k===filter)&&(!q||(r.nrc+' '+(r.client_name||'')).toLowerCase().includes(q.toLowerCase())));
+  const L=latest(),cnt=k=>L.filter(r=>statusOf(r).k===k).length;
   $('#app').innerHTML=`<header><b>CRB Checks</b><span><button onclick="csv()">CSV</button><button onclick="logout()">${esc(me.name.split(' ')[0])}</button></span></header>
   <div class="w"><div class="stats">
   <div class="st"><b class="ok">${cnt('clear')}</b><span>Clear</span></div>
   <div class="st"><b class="bad">${cnt('adverse')}</b><span>Adverse</span></div>
   <div class="st"><b class="bad">${cnt('expired')}</b><span>Expired</span></div>
   <div class="st"><b class="warn">${cnt('pending')}</b><span>Pending</span></div></div>
-  <input id="q" placeholder="Search NRC or name" value="${esc(q)}" oninput="q=this.value;list()">
+  <input id="q" placeholder="Search NRC or name" value="${esc(q)}" oninput="q=this.value;renderList()">
   <div class="chips">${['all','clear','adverse','expired','pending'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';render()">${f[0].toUpperCase()+f.slice(1)}</button>`).join('')}</div>
-  <div id="list"></div></div><button class="fab" onclick="form()">+ New check</button>`;
-  list();
+  <div id="list"></div></div><button class="fab" onclick="openForm()">+ New check</button>`;
+  renderList();
 }
-function list(){
-  const L=latest().filter(r=>(filter==='all'||status(r).k===filter)&&(!q||(r.nrc+' '+(r.client_name||'')).toLowerCase().includes(q.toLowerCase())));
-  $('#list').innerHTML=L.length?L.map(r=>{const s=status(r);return`<div class="row" onclick="detail('${esc(r.nrc)}')"><div><b>${esc(r.client_name||'Unnamed')}</b><small>${esc(r.nrc)} · ${new Date(r.checked_on).toLocaleDateString()}</small></div><span class="b ${s.c}">${s.l}</span></div>`}).join(''):'<p class="mu" style="text-align:center">No checks yet</p>';
+function renderList(){
+  const L=latest().filter(r=>(filter==='all'||statusOf(r).k===filter)&&(!q||(r.nrc+' '+(r.client_name||'')).toLowerCase().includes(q.toLowerCase())));
+  $('#list').innerHTML=L.length?L.map(r=>{const s=statusOf(r);return`<div class="row" onclick="detail('${esc(r.nrc)}')"><div><b>${esc(r.client_name||'Unnamed')}</b><small>${esc(r.nrc)} · ${new Date(r.checked_on).toLocaleDateString()}</small></div><span class="b ${s.c}">${s.l}</span></div>`}).join(''):'<p class="mu" style="text-align:center">No checks yet</p>';
 }
 function sheet(h){const d=document.createElement('div');d.className='sheet';d.onclick=e=>{if(e.target===d)d.remove()};d.innerHTML='<div>'+h+'</div>';document.body.appendChild(d)}
-const close=()=>document.querySelector('.sheet')?.remove();
+const closeSheet=()=>document.querySelector('.sheet')?.remove();
 
-function form(nrc,name){
+function openForm(nrc,name){
   sheet(`<h3>New CRB check</h3>
   <input id="fn" placeholder="Client full name" value="${esc(name||'')}">
   <input id="fr" placeholder="NRC e.g. 123456/78/1" value="${esc(nrc||'')}">
@@ -116,22 +115,22 @@ async function save(){
   if(!g('fc').checked)return toast('Client consent is required before saving.');
   try{
     await add({client_id:nrc,nrc,client_name:name,bureau:g('fb').value,result:g('fs').value,outstanding_balance:Number(g('fo').value)||0,flagged_institutions:g('ff').value||null,report_ref:g('fx').value||null,consent_obtained:true,consent_date:new Date().toISOString().slice(0,10),checked_by:me.name,notes:g('ft').value||null});
-    await load();close();render();
+    await load();closeSheet();render();
   }catch(e){toast(e.message)}
 }
 function detail(nrc){
-  const h=rows.filter(r=>r.nrc===nrc),r=h[0],s=status(r);
+  const h=rows.filter(r=>r.nrc===nrc),r=h[0],s=statusOf(r);
   const canOk=s.k==='adverse'&&r.result==='Adverse'&&MGR.includes(me.role);
   sheet(`<h3>${esc(r.client_name)}</h3><p class="mu">${esc(nrc)}</p><p><span class="b ${s.c}">${s.l}</span></p>
   ${r.result==='Adverse'?`<p>Balance: ZMW ${Number(r.outstanding_balance||0).toLocaleString()}<br>Flagged: ${esc(r.flagged_institutions||'-')}</p>`:''}
   ${canOk?`<input id="ar" placeholder="Reason for approving (required)"><button class="btn o" onclick="approve('${r.id}')">Approve despite adverse</button><br><br>`:''}
-  <button class="btn" onclick="close();form('${esc(nrc)}','${esc(r.client_name)}')">Re-check</button>
+  <button class="btn" onclick="closeSheet();openForm('${esc(nrc)}','${esc(r.client_name)}')">Re-check</button>
   <h4>History</h4>${h.map(x=>`<div class="h">${new Date(x.checked_on).toLocaleDateString()} · ${x.result} · ${esc(x.checked_by)}${x.override_by?`<br><span class="warn">Approved by ${esc(x.override_by)}: ${esc(x.override_reason)}</span>`:''}</div>`).join('')}`);
 }
 async function approve(id){
   const v=document.getElementById('ar').value.trim();
   if(v.length<5)return toast('Enter a reason for approving.');
-  try{await approveRow(id,me.name,v);await load();close();render()}catch(e){toast(e.message)}
+  try{await approveRow(id,me.name,v);await load();closeSheet();render()}catch(e){toast(e.message)}
 }
 function csv(){
   const c=['nrc','client_name','bureau','result','outstanding_balance','flagged_institutions','report_ref','checked_by','checked_on','override_by','override_reason'];
